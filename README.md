@@ -1,18 +1,19 @@
 # Online Board Game TUI
 
-基于 Python 3.14 与 `asyncio` 的轻量级命令行联机桌游平台，采用纯命令式交互与彩色 ANSI 终端棋盘展示，内置完整官方规则的 **《璀璨宝石（Splendor）》**（支持 2–4 人联机）。
+基于 Python 3.14 与 `asyncio` 的轻量级命令行联机桌游平台，采用纯命令式交互与彩色 ANSI 终端棋盘展示，目前已内置 **《璀璨宝石（Splendor）》**（支持 2–4 人联机）。
 
-> 框架分层架构设计、联机协议时序与代码实现详解请参阅：**[ARCHITECTURE.md](ARCHITECTURE.md)**。
+- **已支持游戏指南**：**[《璀璨宝石（Splendor）》游戏规则、棋盘界面说明与对局命令](engine/splendor/README.md)**
+- **框架设计与源码导读**：**[系统架构与代码实现详解（ARCHITECTURE.md）](ARCHITECTURE.md)**
 
 ---
 
 ## 功能特性
 
-- **多人在线大厅与房间系统**：支持查看在线玩家与房间列表、动态创建或加入房间、准备自动开局、中途退赛结算与赛后原房再来一局。
-- **完整《璀璨宝石》桌游规则**：支持 2–4 人自适应筹码池与贵族数量、发展卡永久折扣与黄金万能币自动抵扣、明牌保留与牌库顶盲扣（他人视角隐藏暗牌）、超 10 枚筹码弃币、多贵族拜访选择、15 分最后一轮补齐回合及少卡决胜。
-- **回合倒计时与超时托管**：支持每回合倒计时提醒（剩余 10 秒提示）与超时自动托管（自动跳过/自动弃多余筹码/自动选贵族），避免牌局卡死。
+- **多人在线大厅与房间系统**：支持查看在线玩家与房间列表、动态创建或进退房间（`join/cd`、`leave/quit`）、准备自动开局、中途退赛结算与赛后原房再来一局。
+- **开局前房间参数配置**：默认无回合时间限制（`Unlimited`），开局前可在房间内通过 `set` 命令自由调整回合时限（如 `set timeout 60`）以及具体游戏参数（如目标分数）。
+- **可选回合倒计时与超时托管**：若设置了回合时间限制，支持剩余 10 秒提醒与超时自动托管推进，避免牌局卡死。
 - **内置实时聊天**：支持大厅公共聊天、房间内聊天以及玩家点对点私聊。
-- **纯命令式无撕裂终端体验**：动态上下文提示符实时指示所在房间与行动回合，异步推送自动清行重绘，不打断当前输入。
+- **插件化游戏扩展**：游戏规则引擎与终端渲染器均通过注册表解耦，方便接入新的回合制桌游。
 
 ---
 
@@ -27,44 +28,45 @@ uv sync
 
 ---
 
-## 快速使用
+## 快速使用（直接复制即可本地联机）
 
 ### 1. 启动服务端
 
 ```bash
-uv run server.py
+uv run server.py --host 127.0.0.1 --port 26104
 # 或使用已注册的脚本入口：
-uv run boardgame-server --host 0.0.0.0 --port 26104 --rooms 4
+uv run boardgame-server --host 127.0.0.1 --port 26104 --rooms 4
 ```
 
 可选参数：
-- `--host`：监听地址（默认 `0.0.0.0`）
+- `--host`：监听地址（本地运行用 `127.0.0.1`，对局域网开放可用 `0.0.0.0`）
 - `--port`：监听端口（默认 `26104`）
 - `--max-players`：最大同时在线人数（默认 `30`）
 - `--rooms`：启动时预创建的默认房间数（默认 `4`）
-- `--turn-timeout`：覆盖单回合行动时限（秒，默认 `60`）
+- `--turn-timeout`：全局覆盖房间默认单回合时限（秒，不传则默认无限制）
 
 ### 2. 启动客户端
 
-开启两个或更多终端窗口连接服务端（本机测试默认连接 `127.0.0.1`，局域网联机传入服务端 IP）：
+开启两个或更多终端窗口连接服务端：
 
 ```bash
-uv run client.py --name alice
-uv run client.py --name bob
+uv run client.py --host 127.0.0.1 --port 26104 --name alice
+uv run client.py --host 127.0.0.1 --port 26104 --name bob
 
-# 连接远程/局域网服务器：
-uv run boardgame-client --host 192.168.1.10 --port 26104 --name alice
+# 或使用已注册的脚本入口：
+uv run boardgame-client --host 127.0.0.1 --port 26104 --name alice
 ```
 
 ### 3. 开局流程示例
 
-1. `alice` 输入 `join 0` 加入 0 号房，再输入 `ready` 准备；
-2. `bob` 输入 `join 0` 加入 0 号房，再输入 `ready` 准备；
-3. 满足人数且全员准备后自动开局，轮到行动的玩家（提示符显示 `[Splendor | YOUR TURN] >`）输入桌游指令即可对战。
+1. `alice` 输入 `cd 0`（或 `join 0`）进入 0 号房；
+2. （可选）开局前设置房间参数，例如：`set timeout 60`（默认不限时）；
+3. `alice` 输入 `ready`，`bob` 输入 `cd 0` 后输入 `ready`；
+4. 满足人数且全员准备后自动开局，进入对局后可随时输入 `help` 查看当前游戏指令，具体玩法与棋盘读法详见 **[《璀璨宝石》游戏指南](engine/splendor/README.md)**。
 
 ---
 
-## 命令手册
+## 平台通用命令
 
 ### 大厅与房间命令
 
@@ -72,33 +74,21 @@ uv run boardgame-client --host 192.168.1.10 --port 26104 --name alice
 | :--- | :--- |
 | `refresh` / `ls` | 刷新并显示当前在线玩家与所有房间状态 |
 | `create [game]` | 创建并加入一个新房间（默认 `Splendor`） |
-| `join <room_id>` | 加入指定编号的等待中房间 |
-| `info [room_id]` | 查看指定房间（或当前房间）的座位与准备状态 |
-| `ready` | 切换准备 / 取消准备状态 |
-| `leave` | 离开当前房间（若在对局中则视为认输退赛并返回大厅） |
+| `join <room_id>` / `cd <room_id>` | 加入指定编号的等待中房间（`cd ..` 也可退回大厅） |
+| `info [room_id]` | 查看指定房间（或当前房间）的座位、房间参数与准备状态 |
+| `set [key value]` | 查看或修改开局前房间参数（如 `set timeout 60`、`set timeout off`） |
+| `ready` | 切换准备 / 取消准备状态（全员准备自动开局） |
+| `leave` / `quit` | 离开当前房间回到大厅（若在对局中则视为认输退赛） |
 | `chat <msg>` | 在当前房间（未进房则在大厅）发送聊天消息 |
 | `send <user> <msg>` | 向指定在线玩家发送私聊消息 |
-| `help` / `exit` | 查看当前模式帮助 / 断开连接并退出客户端 |
+| `help` / `exit` | 查看当前模式帮助 / 断开服务器连接并退出客户端 |
 
-### 《璀璨宝石（Splendor）》对局命令
-
-颜色简写：`w`=白(White), `u`=蓝(Blue), `g`=绿(Green), `r`=红(Red), `b`=黑(Black), `y`=黄/黄金(Gold)
-
-| 命令（支持简写） | 示例 | 说明 |
-| :--- | :--- | :--- |
-| `take <c1> <c2> <c3>` (`t`) | `take r u g` | 拿取 3 种不同颜色宝石各 1 枚 |
-| `take <c> <c>` (`t`) | `take w w` | 拿取 2 枚同色宝石（需银行该色余量 `>= 4`） |
-| `buy <tier> <slot>` (`b`) | `buy 1 3` | 购买场上第 `tier` 级（1–3）第 `slot` 号卡槽（1–4）的发展卡 |
-| `reserve <tier> [slot]` (`u`) | `reserve 2 1` / `reserve 3` | 保留场上明牌，或省略 `slot` 从牌库顶盲扣暗牌，并获 1 枚黄金 |
-| `redeem [1-3]` (`r`) | `redeem 1` | 购买自己保留区的第 `1–3` 张卡牌（默认 `1`） |
-| `discard <c...>` (`d`) | `discard r b` | 筹码总数超过 10 枚时弃回多余筹码 |
-| `noble <index>` (`n`) | `noble 2` | 同时满足多名贵族条件时选择拜访的贵族编号 |
-| `pass` (`p`) | `pass` | 跳过当前回合 |
-| `board` / `leave` | `board` | 重新打印当前棋盘 / 认输并退出当前对局 |
+> 游戏对局内的专属操作命令与棋盘界面说明请查阅对应游戏文档：
+> - **[《璀璨宝石（Splendor）》规则、棋盘图解与对局命令](engine/splendor/README.md)**
 
 ### 服务端控制台管理命令
 
-在运行 `server.py` 的终端可直接输入：
+在运行服务端的终端可直接输入：
 - `report`：输出在线人数、连接统计、运行时长及玩家/房间列表
 - `lock` / `unlock`：锁定或解锁服务器（锁定时禁止新玩家登录）
 - `kick <user...>` / `kickall`：踢出指定玩家或全部玩家
@@ -114,12 +104,12 @@ uv run pytest -v
 
 ---
 
-## 架构与代码实现文档
+## 文档导航
 
+- **[《璀璨宝石（Splendor）》规则、棋盘说明与对局命令](engine/splendor/README.md)**
 - **[系统架构与代码实现总览（ARCHITECTURE.md）](ARCHITECTURE.md)**
   - [通信协议与帧传输层（`protocol/`）](protocol/README.md)
   - [纯逻辑游戏引擎接口（`engine/`）](engine/README.md)
-  - [《璀璨宝石》规则状态机实现（`engine/splendor/`）](engine/splendor/README.md)
   - [纯异步服务端实现（`server/`）](server/README.md)
   - [命令行异步客户端实现（`client/`）](client/README.md)
   - [ANSI 视图渲染与命令解析（`client/renderers/`）](client/renderers/README.md)

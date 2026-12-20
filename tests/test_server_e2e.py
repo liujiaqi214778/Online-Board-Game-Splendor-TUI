@@ -1,16 +1,20 @@
 """End-to-end async integration tests for GameServer and NetworkClient."""
 
 import asyncio
+import io
 import socket
 import unittest
+from unittest.mock import patch
 
+from client.cli import BoardGameCLI
 from client.net import NetworkClient, ServerError
 from server import GameServer, LobbyManager
 
 
 class ServerEndToEndTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.lobby = LobbyManager(default_rooms=2, turn_timeout_override=1)
+        # Default LobbyManager: verify default turn_timeout is 0 (unlimited)
+        self.lobby = LobbyManager(default_rooms=2)
         self.server = GameServer(host="127.0.0.1", port=0, lobby=self.lobby)
         self.clients = []
         self._server_tasks = []
@@ -105,18 +109,45 @@ class ServerEndToEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.lobby.rooms[0].status.value, "WAITING")
 
     async def test_turn_timeout_and_admin_commands(self) -> None:
+        # Verify default room config has unlimited timeout (0) and target_score 15
+        self.assertEqual(self.lobby.rooms[1].config["turn_timeout"], 0)
+        self.assertEqual(self.lobby.rooms[1].config["target_score"], 15)
+
         alice = await self._connect_user("alice")
         bob = await self._connect_user("bob")
 
+        # Joining does NOT push a duplicate room.updated event to the joiner
         await alice.request("room.join", {"room_id": 1})
+        self.assertTrue(alice.event_queue.empty())
+
+        # When bob joins, alice gets room.updated once, bob's event queue stays empty
         await bob.request("room.join", {"room_id": 1})
+        self.assertTrue(bob.event_queue.empty())
+        join_evt = await self._wait_for_event(alice, "room.updated")
+        self.assertIn("bob joined", join_evt["notice"])
+
+        # Pre-game parameter setup: set turn_timeout=1s and target_score=12
+        cfg_res = await alice.request(
+            "room.config",
+            {"settings": {"timeout": "1", "score": "12"}},
+        )
+        self.assertEqual(cfg_res["room"]["config"]["turn_timeout"], 1)
+        self.assertEqual(cfg_res["room"]["config"]["target_score"], 12)
+        bob_cfg_evt = await self._wait_for_event(bob, "room.updated")
+        self.assertEqual(bob_cfg_evt["room"]["config"]["target_score"], 12)
+
         await alice.request("room.ready")
         await bob.request("room.ready")
 
         init_state = await self._wait_for_event(alice, "game.state")
+        self.assertEqual(init_state["view"]["winning_score"], 12)
         first_actor = init_state["view"]["current_player"]
 
-        # Wait for 1-second turn timer to auto-pass turn
+        # Changing settings mid-game is rejected
+        with self.assertRaises(ServerError):
+            await alice.request("room.config", {"settings": {"timeout": "off"}})
+
+        # Wait for 1-second turn timer configured via room.config to auto-pass turn
         next_state = await self._wait_for_event(alice, "game.state", timeout=3.0)
         self.assertNotEqual(next_state["view"]["current_player"], first_actor)
 
@@ -127,6 +158,37 @@ class ServerEndToEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.lobby.locked)
         await self.server.execute_admin_command("unlock")
         self.assertFalse(self.lobby.locked)
+
+    async def test_cli_cd_set_quit_and_single_join_output(self) -> None:
+        server_sock, client_sock = socket.socketpair()
+        server_sock.setblocking(False)
+        client_sock.setblocking(False)
+        task = await self.server.attach_socket(server_sock)
+        self._server_tasks.append(task)
+
+        cli = BoardGameCLI("127.0.0.1", 0, "carol")
+        await cli.net.connect_sock(client_sock)
+        self.clients.append(cli.net)
+        await cli.net.login("carol")
+
+        buf = io.StringIO()
+        with patch("sys.stdout", buf):
+            await cli._dispatch_line("cd 0")
+            # Let event loop flush any pending tasks to confirm no second push output arrives
+            await asyncio.sleep(0.05)
+
+        join_output = buf.getvalue()
+        self.assertEqual(join_output.count("Room #0 [Splendor]"), 1)
+        self.assertIn("turn_timeout=Unlimited", join_output)
+
+        buf2 = io.StringIO()
+        with patch("sys.stdout", buf2):
+            await cli._dispatch_line("set timeout 45")
+            await cli._dispatch_line("quit")
+
+        self.assertIn("turn_timeout=45s", buf2.getvalue())
+        self.assertIsNone(cli.current_room)
+        self.assertIn("Left Room #0", buf2.getvalue())
 
 
 if __name__ == "__main__":

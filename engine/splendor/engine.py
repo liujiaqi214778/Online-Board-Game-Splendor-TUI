@@ -73,18 +73,42 @@ class SplendorEngine(GameEngine):
     name = "Splendor"
     min_players = 2
     max_players = 4
-    turn_timeout_sec = 60
+    turn_timeout_sec = 0  # Unlimited by default
+
+    def default_config(self) -> Dict[str, Any]:
+        return {"target_score": WINNING_SCORE}
+
+    def config_help(self) -> Dict[str, str]:
+        return {
+            "target_score": f"Points required to trigger the final round (5-30, default: {WINNING_SCORE})",
+        }
+
+    def parse_config_option(self, key: str, raw_value: Any) -> Tuple[str, Any]:
+        norm = key.strip().lower()
+        if norm in ("target_score", "score", "points"):
+            val = self._parse_int(raw_value, "target_score")
+            if not (5 <= val <= 30):
+                raise RuleError("'target_score' must be between 5 and 30")
+            return "target_score", val
+        valid = ", ".join(["turn_timeout", *self.default_config().keys()])
+        raise RuleError(f"Unknown setting '{key}' (available: {valid})")
 
     def setup(
         self,
         player_ids: Sequence[str],
         seed: Optional[int] = None,
+        config: Optional[Dict[str, Any]] = None,
     ) -> SplendorState:
         num = len(player_ids)
         if not (self.min_players <= num <= self.max_players):
             raise ValueError(
                 f"Splendor requires {self.min_players}-{self.max_players} players, got {num}"
             )
+
+        cfg = self.default_config()
+        if config:
+            cfg.update(config)
+        winning_score = int(cfg.get("target_score", WINNING_SCORE))
 
         rng = random.Random(seed)
         order = list(player_ids)
@@ -112,6 +136,7 @@ class SplendorEngine(GameEngine):
             decks=decks,
             board=board,
             nobles=nobles,
+            winning_score=winning_score,
         )
 
     def current_actors(self, state: SplendorState) -> List[str]:
@@ -341,6 +366,7 @@ class SplendorEngine(GameEngine):
         return {
             "game": self.name,
             "round": state.round_num,
+            "winning_score": state.winning_score,
             "final_round": state.final_round,
             "phase": state.phase.value,
             "current_player": state.current_player_id,
@@ -736,7 +762,7 @@ class SplendorEngine(GameEngine):
         events: List[DomainEvent] = []
         was_final = state.final_round
         for pid in state.player_order:
-            if state.players[pid].score >= WINNING_SCORE:
+            if state.players[pid].score >= state.winning_score:
                 state.final_round = True
 
         if state.final_round and not was_final:
@@ -744,7 +770,7 @@ class SplendorEngine(GameEngine):
                 DomainEvent(
                     type="final_round",
                     message=(
-                        f"A player reached {WINNING_SCORE}+ points! "
+                        f"A player reached {state.winning_score}+ points! "
                         f"Finishing round {state.round_num} so all players get equal turns."
                     ),
                 )

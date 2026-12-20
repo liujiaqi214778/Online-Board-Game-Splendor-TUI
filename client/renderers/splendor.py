@@ -52,6 +52,7 @@ class SplendorRenderer(GameRenderer):
     def render_board(self, view: Dict[str, Any], viewer_name: str) -> str:
         w = self.WIDTH
         round_no = view.get("round", 1)
+        goal = view.get("winning_score", 15)
         final_flag = " \033[31;1m[FINAL ROUND]\033[0m" if view.get("final_round") else ""
         current = view.get("current_player") or "-"
         phase = view.get("phase", "MAIN")
@@ -64,8 +65,8 @@ class SplendorRenderer(GameRenderer):
         lines: List[str] = [
             box_divider(w, "="),
             box_line(
-                f"\033[1mSPLENDOR\033[0m  |  Round {round_no}{final_flag}  |  "
-                f"Phase: {phase}  |  {turn_banner}",
+                f"\033[1mSPLENDOR\033[0m | Round {round_no}{final_flag} | "
+                f"Goal: {goal}pt | Phase: {phase} | {turn_banner}",
                 w,
             ),
             box_divider(w, "-"),

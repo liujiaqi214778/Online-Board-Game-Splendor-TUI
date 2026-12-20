@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 class RuleError(Exception):
@@ -35,13 +35,26 @@ class GameEngine(ABC):
     name: str = "BaseGame"
     min_players: int = 2
     max_players: int = 4
-    turn_timeout_sec: int = 60
+    turn_timeout_sec: int = 0  # 0 means unlimited (no turn time limit by default)
+
+    def default_config(self) -> Dict[str, Any]:
+        """Return default game-specific configuration parameters."""
+        return {}
+
+    def config_help(self) -> Dict[str, str]:
+        """Return descriptions of configurable game-specific parameters."""
+        return {}
+
+    def parse_config_option(self, key: str, raw_value: Any) -> Tuple[str, Any]:
+        """Validate and normalize a game-specific config key/value pair."""
+        raise RuleError(f"Unknown setting '{key}' for {self.name}")
 
     @abstractmethod
     def setup(
         self,
         player_ids: Sequence[str],
         seed: Optional[int] = None,
+        config: Optional[Dict[str, Any]] = None,
     ) -> Any:
         """Create and return an initial game state for the given players."""
 

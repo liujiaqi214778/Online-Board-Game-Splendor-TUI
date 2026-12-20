@@ -201,9 +201,15 @@ class BoardGameCLI:
             print(render_room_detail(res["room"]))
             return
 
-        if cmd == "join":
+        if cmd in ("join", "cd"):
             if not args:
-                print("Usage: join <room_id>")
+                print("Usage: join/cd <room_id>")
+                return
+            if args[0] in ("..", "-", "/"):
+                if self.current_room is not None:
+                    await self._leave_current_room()
+                else:
+                    print("You are already in the lobby.")
                 return
             try:
                 room_id = int(args[0])
@@ -211,15 +217,25 @@ class BoardGameCLI:
                 print("Room ID must be an integer.")
                 return
             if room_id < 0:
-                await self._leave_current_room()
+                if self.current_room is not None:
+                    await self._leave_current_room()
+                else:
+                    print("You are already in the lobby.")
                 return
             res = await self.net.request("room.join", {"room_id": room_id})
             self._sync_room(res["room"])
             print(render_room_detail(res["room"]))
             return
 
-        if cmd == "leave":
-            await self._leave_current_room()
+        if cmd in ("leave", "quit"):
+            if self.current_room is not None:
+                await self._leave_current_room()
+            else:
+                print("You are not in any room. Use 'exit' to disconnect.")
+            return
+
+        if cmd in ("set", "config"):
+            await self._handle_room_config(args)
             return
 
         if cmd in ("info", "ginfo"):
@@ -239,14 +255,42 @@ class BoardGameCLI:
             self._sync_room(res["room"])
             return
 
-        if cmd == "quit":
-            if self.current_room is not None:
-                await self._leave_current_room()
-            else:
-                self._running = False
+        print(f"Unknown command '{cmd}'. Type 'help' for instructions.")
+
+    async def _handle_room_config(self, args: List[str]) -> None:
+        if self.current_room is None:
+            print("Join a room first before viewing or changing room settings.")
             return
 
-        print(f"Unknown command '{cmd}'. Type 'help' for instructions.")
+        if not args:
+            res = await self.net.request("room.info", {})
+            room = res["room"]
+            self._sync_room(room)
+            cfg = room.get("config") or {}
+            help_map = room.get("config_help") or {}
+            print(f"Room #{room['room_id']} Settings:")
+            for k, v in cfg.items():
+                disp = "Unlimited" if k == "turn_timeout" and (not v or int(v) <= 0) else str(v)
+                desc = help_map.get(k, "")
+                suffix = f"  ({desc})" if desc else ""
+                print(f"  {k:<14} = {disp}{suffix}")
+            print("Usage: set <key> <value>  (e.g. 'set timeout 60', 'set timeout off', 'set target_score 15')")
+            return
+
+        settings: Dict[str, Any] = {}
+        if len(args) == 2 and "=" not in args[0]:
+            settings[args[0]] = args[1]
+        else:
+            for token in args:
+                if "=" not in token:
+                    print("Usage: set <key> <value>  or  set <key1>=<val1> [key2=val2]")
+                    return
+                k, v = token.split("=", 1)
+                settings[k] = v
+
+        res = await self.net.request("room.config", {"settings": settings})
+        self._sync_room(res["room"])
+        print(render_room_detail(res["room"]))
 
     async def _leave_current_room(self) -> None:
         res = await self.net.request("room.leave")
@@ -264,10 +308,11 @@ class BoardGameCLI:
                     "Lobby & Room Commands:",
                     "  refresh / ls           Show online players and rooms",
                     "  create [game]          Create and join a new room (default: Splendor)",
-                    "  join <room_id>         Join a waiting room",
-                    "  info [room_id]         Show seats and ready status of a room",
+                    "  join / cd <room_id>    Join a waiting room",
+                    "  info [room_id]         Show seats, settings, and ready status of a room",
+                    "  set [key value]        View or change room settings before game (e.g. 'set timeout 60')",
                     "  ready                  Toggle ready status (game starts when all ready)",
-                    "  leave                  Leave current room back to lobby",
+                    "  leave / quit           Leave current room back to lobby",
                     "  chat <msg>             Chat in current room (or lobby)",
                     "  send <user> <msg>      Send private message to an online player",
                     "  exit                   Disconnect and quit client",
@@ -299,9 +344,10 @@ class BoardGameCLI:
             game_name = str(data.get("game", "Splendor"))
             self.active_game = game_name
             self.renderer = RENDERER_REGISTRY.get(game_name)
-            timeout = data.get("turn_timeout_sec", 60)
+            timeout = int(data.get("turn_timeout_sec") or 0)
+            timeout_label = f"{timeout}s" if timeout > 0 else "Unlimited"
             self._emit(
-                f"\n\033[36;1m=== {game_name} Match Started! (Turn timeout: {timeout}s) ===\033[0m",
+                f"\n\033[36;1m=== {game_name} Match Started! (Turn timeout: {timeout_label}) ===\033[0m",
                 redraw_prompt=False,
             )
             return

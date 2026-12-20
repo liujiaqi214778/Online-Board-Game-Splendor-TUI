@@ -56,7 +56,7 @@ stateDiagram-v2
 
 ## 4. 服务端管理员指令
 
-在交互式终端启动 `python3 server.py` 后，可直接输入：
+在交互式终端启动 `uv run server.py --host 127.0.0.1` 后，可直接输入：
 - `report`：查看在线人数、连接统计、运行时间、所有玩家及房间状态；
 - `lock` / `unlock`：锁定或解锁服务器（锁定时拒绝新登录）；
 - `kick <user...>` / `kickall`：踢出指定或全部在线玩家；

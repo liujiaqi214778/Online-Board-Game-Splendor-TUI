@@ -5,7 +5,7 @@ from enum import Enum
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from engine import DomainEvent, GameEngine
+from engine import DomainEvent, GameEngine, RuleError
 from .session import ClientSession
 
 logger = logging.getLogger("server.room")
@@ -28,11 +28,15 @@ class Room:
     ) -> None:
         self.room_id = room_id
         self.engine = engine
-        self.turn_timeout = (
+        default_timeout = (
             turn_timeout_override
             if turn_timeout_override is not None
             else engine.turn_timeout_sec
         )
+        self.config: Dict[str, Any] = {
+            "turn_timeout": default_timeout,
+            **engine.default_config(),
+        }
         self.status: RoomStatus = RoomStatus.WAITING
         self.sessions: Dict[str, ClientSession] = {}
         self.game_state: Any = None
@@ -40,8 +44,18 @@ class Room:
         self._on_state_change = on_state_change
 
     @property
+    def turn_timeout(self) -> int:
+        return int(self.config.get("turn_timeout", 0))
+
+    @property
     def is_full(self) -> bool:
         return len(self.sessions) >= self.engine.max_players
+
+    def config_help(self) -> Dict[str, str]:
+        return {
+            "turn_timeout": "Turn time limit in seconds (0 or 'off' = unlimited, default: 0)",
+            **self.engine.config_help(),
+        }
 
     def to_summary(self) -> Dict[str, Any]:
         return {
@@ -51,14 +65,22 @@ class Room:
             "player_count": len(self.sessions),
             "min_players": self.engine.min_players,
             "max_players": self.engine.max_players,
+            "config": dict(self.config),
+            "config_help": self.config_help(),
             "players": [s.to_summary() for s in self.sessions.values()],
         }
 
-    async def broadcast(self, event: str, data: Dict[str, Any]) -> None:
-        if not self.sessions:
+    async def broadcast(
+        self,
+        event: str,
+        data: Dict[str, Any],
+        exclude: Optional[ClientSession] = None,
+    ) -> None:
+        targets = [s for s in self.sessions.values() if s is not exclude]
+        if not targets:
             return
         await asyncio.gather(
-            *(s.push(event, data) for s in list(self.sessions.values())),
+            *(s.push(event, data) for s in targets),
             return_exceptions=True,
         )
 
@@ -74,7 +96,53 @@ class Room:
                 "room": self.to_summary(),
                 "notice": f"{session.name} joined Room #{self.room_id}.",
             },
+            exclude=session,
         )
+
+    async def update_config(
+        self,
+        session: ClientSession,
+        updates: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        assert session.name is not None
+        if not updates:
+            raise RuleError("No configuration parameters provided")
+
+        normalized: Dict[str, Any] = {}
+        for raw_key, raw_val in updates.items():
+            key_low = str(raw_key).strip().lower()
+            if key_low in ("turn_timeout", "timeout", "time"):
+                val_str = str(raw_val).strip().lower()
+                if val_str in ("0", "off", "none", "unlimited"):
+                    sec = 0
+                else:
+                    try:
+                        sec = int(val_str)
+                    except ValueError as exc:
+                        raise RuleError(
+                            "'turn_timeout' must be a non-negative integer or 'off'"
+                        ) from exc
+                    if not (0 <= sec <= 3600):
+                        raise RuleError("'turn_timeout' must be between 0 and 3600 seconds")
+                normalized["turn_timeout"] = sec
+            else:
+                norm_k, norm_v = self.engine.parse_config_option(raw_key, raw_val)
+                normalized[norm_k] = norm_v
+
+        self.config.update(normalized)
+        changes_desc = ", ".join(
+            f"{k}={'Unlimited' if k == 'turn_timeout' and v == 0 else v}"
+            for k, v in normalized.items()
+        )
+        await self.broadcast(
+            "room.updated",
+            {
+                "room": self.to_summary(),
+                "notice": f"{session.name} updated room settings: {changes_desc}.",
+            },
+            exclude=session,
+        )
+        return normalized
 
     async def remove_player(self, name: str, reason: str = "left") -> None:
         session = self.sessions.pop(name, None)
@@ -127,12 +195,22 @@ class Room:
 
     async def start_game(self, seed: Optional[int] = None) -> None:
         player_ids = list(self.sessions.keys())
-        self.game_state = self.engine.setup(player_ids, seed=seed)
+        self.game_state = self.engine.setup(
+            player_ids,
+            seed=seed,
+            config=self.config,
+        )
         self.status = RoomStatus.PLAYING
         for s in self.sessions.values():
             s.in_game = True
 
-        logger.info("Room #%d started %s with %s", self.room_id, self.engine.name, player_ids)
+        logger.info(
+            "Room #%d started %s with %s (config=%s)",
+            self.room_id,
+            self.engine.name,
+            player_ids,
+            self.config,
+        )
         await self.broadcast(
             "game.started",
             {
@@ -140,6 +218,7 @@ class Room:
                 "game": self.engine.name,
                 "players": player_ids,
                 "turn_timeout_sec": self.turn_timeout,
+                "config": dict(self.config),
             },
         )
         start_event = DomainEvent(

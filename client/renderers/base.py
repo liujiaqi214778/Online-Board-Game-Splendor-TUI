@@ -121,9 +121,23 @@ def render_lobby_overview(
     return "\n".join(lines)
 
 
+def format_room_config(config: Dict[str, Any]) -> str:
+    if not config:
+        return "(default)"
+    parts = []
+    for k, v in config.items():
+        if k == "turn_timeout":
+            val_str = "Unlimited" if not v or int(v) <= 0 else f"{v}s"
+        else:
+            val_str = str(v)
+        parts.append(f"{k}={val_str}")
+    return ", ".join(parts)
+
+
 def render_room_detail(room: Dict[str, Any], width: int = 88) -> str:
-    """Render waiting-room seats and ready statuses."""
+    """Render waiting-room seats, settings, and ready statuses."""
     rid = room["room_id"]
+    cfg_str = format_room_config(room.get("config") or {})
     lines = [
         box_divider(width, "-"),
         box_line(
@@ -131,6 +145,7 @@ def render_room_detail(room: Dict[str, Any], width: int = 88) -> str:
             f"({room['player_count']}/{room['max_players']}, min {room['min_players']} to start)",
             width,
         ),
+        box_line(f"Settings: {cfg_str}  (use 'set <key> <val>' before game)", width),
         box_divider(width, "-"),
     ]
     players = room.get("players") or []

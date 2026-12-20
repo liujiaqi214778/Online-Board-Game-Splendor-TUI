@@ -95,6 +95,7 @@ class LobbyManager:
             "room.join": self._handle_room_join,
             "room.leave": self._handle_room_leave,
             "room.info": self._handle_room_info,
+            "room.config": self._handle_room_config,
             "room.ready": self._handle_room_ready,
             "game.action": self._handle_game_action,
             "chat.send": self._handle_chat,
@@ -296,6 +297,36 @@ class LobbyManager:
             await session.reply_error(req_id, ERR_NOT_FOUND, f"Room #{room_id} does not exist")
             return
         await session.reply(req_id, {"room": room.to_summary()})
+
+    async def _handle_room_config(
+        self,
+        session: ClientSession,
+        req_id: str,
+        data: Dict[str, Any],
+    ) -> None:
+        if session.room_id is None:
+            await session.reply_error(req_id, ERR_ROOM_STATE, "Join a room before changing settings")
+            return
+        room = self.rooms[session.room_id]
+        if room.status != RoomStatus.WAITING:
+            await session.reply_error(
+                req_id,
+                ERR_ROOM_STATE,
+                "Settings can only be changed before the game starts",
+            )
+            return
+        settings = data.get("settings")
+        if not isinstance(settings, dict) or not settings:
+            await session.reply_error(req_id, ERR_INVALID_REQ, "'settings' must be a non-empty object")
+            return
+        applied = await room.update_config(session, settings)
+        await session.reply(
+            req_id,
+            {
+                "applied": applied,
+                "room": room.to_summary(),
+            },
+        )
 
     async def _handle_room_ready(
         self,

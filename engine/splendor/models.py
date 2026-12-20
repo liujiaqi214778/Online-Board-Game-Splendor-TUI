@@ -102,6 +102,7 @@ class SplendorState:
     nobles: List[Noble]
     current_idx: int = 0
     round_num: int = 1
+    winning_score: int = WINNING_SCORE
     phase: TurnPhase = TurnPhase.MAIN
     eligible_nobles: List[int] = field(default_factory=list)
     final_round: bool = False
