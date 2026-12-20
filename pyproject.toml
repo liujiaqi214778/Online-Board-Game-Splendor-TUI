@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "online-board-game-tui"
+version = "2.0.0"
+description = "Lightweight async online TUI board game framework with Splendor"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "colorama>=0.4.6",
+]
+
+[project.scripts]
+boardgame-server = "server.__main__:main"
+boardgame-client = "client.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["protocol*", "engine*", "server*", "client*"]
+
+[tool.setuptools.package-data]
+"engine.splendor" = ["cards.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

@@ -1,1 +1,10 @@
-# 2022/5/16  18:32  liujiaqi
+"""Async command-driven TUI board game client package."""
+
+from .cli import BoardGameCLI
+from .net import NetworkClient, ServerError
+
+__all__ = [
+    "BoardGameCLI",
+    "NetworkClient",
+    "ServerError",
+]
