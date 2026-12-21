@@ -12,9 +12,9 @@
 +===================================================================================+
 |                              CLIENT PROCESS (asyncio)                             |
 |                                                                                   |
-|   stdin ──▶ BoardGameCLI (client/cli.py)                                          |
-|                 ├── 命令解析 / 棋盘渲染 ──▶ GameRenderer (client/renderers/)       |
-|                 └── 异步 RPC & 事件订阅 ──▶ NetworkClient (client/net.py)          |
+|   ┌── [--mode cli] BoardGameCLI (client/cli.py) ──▶ GameRenderer (renderers/)     |
+|   ├── [--mode tui] BoardGameTUIApp (client/tui/) ─▶ GameTUIWidget (tui/splendor)  |
+|   └── 共用异步 RPC & 事件层 ──▶ NetworkClient (client/net.py)                      |
 +=======================================▲===========================================+
                                         │
                       TCP + 4-Byte Length-Prefixed UTF-8 JSON
@@ -40,12 +40,14 @@
 
 ```mermaid
 flowchart TB
-    subgraph Client["Client (纯异步命令行客户端)"]
-        CLI["BoardGameCLI<br/>三态提示符 & 非阻塞输入"]
-        RND["GameRenderer / SplendorRenderer<br/>ANSI 定宽棋盘渲染 & 命令翻译"]
+    subgraph Client["Client (双前端解耦客户端)"]
+        CLI["BoardGameCLI (--mode cli)<br/>三态提示符 & 非阻塞命令输入"]
+        RND["GameRenderer / SplendorRenderer<br/>ANSI 定宽渲染 & 命令翻译"]
+        TUI["BoardGameTUIApp (--mode tui)<br/>Textual 全屏交互 & SplendorTUIView"]
         NET["NetworkClient<br/>req_id->Future 匹配 & 事件队列"]
         CLI --> RND
         CLI --> NET
+        TUI --> NET
     end
 
     subgraph Proto["Protocol (共享协议层)"]
@@ -77,7 +79,8 @@ flowchart TB
 | [`engine/`](engine/) | 零 IO 的 `GameEngine` 抽象契约、领域事件 `DomainEvent` 与插件注册表 | [engine/README.md](engine/README.md) |
 | [`engine/splendor/`](engine/splendor/) | 《璀璨宝石》标准规则状态机、子阶段（弃币/选贵族）、暗扣视角裁剪与 JSON 牌库 | [engine/splendor/README.md](engine/splendor/README.md) |
 | [`server/`](server/) | 纯 `asyncio` 单事件循环服务端、房间状态机与协程回合倒计时器 | [server/README.md](server/README.md) |
-| [`client/`](client/) | 非阻塞标准输入命令行会话、RPC/推送单连接多路复用与无撕裂终端刷新 | [client/README.md](client/README.md) |
+| [`client/`](client/) | 网络客户端多路复用、非阻塞命令行前端与双前端路由 | [client/README.md](client/README.md) |
+| [`client/tui/`](client/tui/) | 基于 Textual 的可交互全屏 TUI 前端与插件化游戏面板 | [client/tui/README.md](client/tui/README.md) |
 | [`client/renderers/`](client/renderers/) | ANSI 可见列宽精确对齐工具、大厅/房间面板与 Splendor 彩色棋盘渲染器 | [client/renderers/README.md](client/renderers/README.md) |
 | [`tests/`](tests/) | 协议分片拆包测试、Splendor 规则与排版单元测试、双端联机集成测试 | [tests/README.md](tests/README.md) |
 
@@ -152,10 +155,10 @@ body = await self._reader.readexactly(length)
 - **多步子阶段**：通过 `TurnPhase`（`MAIN` → `DISCARD_GEMS` → `CHOOSE_NOBLE`）建模单回合内的连续决策（如拿币后超过 10 枚需弃币、同时满足多名贵族需选定其一）；
 - **服务端唯一权威 + 视角裁剪**：客户端不运行本地规则引擎，每次状态转移后服务端对每位玩家分别调用 `engine.get_view(state, viewer_id=pid)`，确保盲扣暗牌仅持有者本人可见。
 
-### 3.4 客户端：单连接 RPC/事件多路复用与定宽 ANSI 渲染（[`client/`](client/)）
-- [`NetworkClient`](client/net.py) 维护 `_pending: Dict[req_id, asyncio.Future]`：收到 `kind == "res"` 时唤醒对应 `await net.request(...)`；收到 `kind == "evt"` 时异步触发界面回调；
-- [`BoardGameCLI`](client/cli.py) 通过 `loop.add_reader` 非阻塞监听标准输入，推送到达时以 `\r\033[K` 清行打印棋盘并重绘动态上下文提示符；
-- [`client/renderers/base.py`](client/renderers/base.py) 通过正则剥离 `\x1b\[[0-9;]*m` 计算真实可见列宽，保证彩色 ANSI 边框严格对齐。
+### 3.4 客户端：双前端解耦（CLI / Textual TUI）与单连接多路复用（[`client/`](client/)）
+- [`NetworkClient`](client/net.py) 与 UI 完全无关，维护 `_pending: Dict[req_id, asyncio.Future]` 匹配 RPC 响应并通过 `on_event` 分发推送事件；
+- **命令模式（`--mode cli`，默认）**：[`BoardGameCLI`](client/cli.py) + [`client/renderers/`](client/renderers/) 通过 `loop.add_reader` 非阻塞读取命令，并以正则剥离 ANSI 转义码渲染定宽字符面板；
+- **交互模式（`--mode tui` / `--tui`）**：[`BoardGameTUIApp`](client/tui/app.py) 基于 `Textual` 原生接入同一 `asyncio` 事件循环，通过 `TUI_GAME_REGISTRY` 动态挂载具体游戏的交互组件（如 [`SplendorTUIView`](client/tui/splendor.py)），零改动复用底层协议、服务端与网络层。
 
 ---
 
@@ -164,5 +167,7 @@ body = await self._reader.readexactly(length)
 框架对新桌游完全开放，无需修改 `protocol/` 或 `server/`：
 
 1. **注册规则引擎**：在 `engine/<your_game>/` 中继承 [`GameEngine`](engine/base.py) 并添加 `@GAME_REGISTRY.register` 装饰器，实现 `setup`、`current_actors`、`apply_action`、`handle_timeout`、`remove_player`、`get_view`、`is_over`、`get_result`，并在 [`engine/__init__.py`](engine/__init__.py) 导入。
-2. **注册客户端渲染与命令解析**：在 `client/renderers/<your_game>.py` 中继承 [`GameRenderer`](client/renderers/base.py) 并添加 `@RENDERER_REGISTRY.register`，实现 `render_board(view, viewer_name)` 与 `parse_command(tokens, view)`，并在 [`client/renderers/__init__.py`](client/renderers/__init__.py) 导入。
-3. 启动后在客户端大厅执行 `create <YourGame>` 即可创建该桌游房间联机游玩。
+2. **注册客户端视图**：
+   - CLI 模式：在 `client/renderers/<your_game>.py` 继承 [`GameRenderer`](client/renderers/base.py) 并注册到 `@RENDERER_REGISTRY.register`；
+   - TUI 模式：在 `client/tui/<your_game>.py` 继承 [`GameTUIWidget`](client/tui/base.py) 并注册到 `@TUI_GAME_REGISTRY.register`。
+3. 启动后在客户端大厅创建 `<YourGame>` 房间即可联机游玩。

@@ -9,8 +9,9 @@
 | 路径 | 核心类 | 职责 |
 | :--- | :--- | :--- |
 | `net.py` | `NetworkClient`, `ServerError` | 单连接多路复用：用 `req_id -> asyncio.Future` 匹配 RPC 响应，同时异步分发服务端 `evt` 推送 |
-| `cli.py` | `BoardGameCLI` | 管理非阻塞标准输入、终端上下文切换（大厅 / 房间 / 游戏中）与无撕裂动态 Prompt 重绘 |
-| `renderers/` | `GameRenderer`, `SplendorRenderer` | 大厅/房间 ASCII 表格与各游戏专属的彩色棋盘渲染 + 命令解析器 |
+| `cli.py` | `BoardGameCLI` | 默认纯命令行前端（`--mode cli`）：管理非阻塞标准输入、三态上下文与无撕裂动态 Prompt |
+| `renderers/` | `GameRenderer`, `SplendorRenderer` | CLI 模式下的 ASCII/ANSI 定宽表格渲染与命令解析器 |
+| `tui/` | `BoardGameTUIApp`, `SplendorTUIView` | 可交互全屏前端（`--mode tui` / `--tui`）：基于 `Textual` 支持鼠标点击与键盘导航（详见 [`tui/README.md`](tui/README.md)） |
 
 ---
 

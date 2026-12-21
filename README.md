@@ -47,15 +47,23 @@ uv run boardgame-server --host 127.0.0.1 --port 26104 --rooms 4
 
 ### 2. 启动客户端
 
-开启两个或更多终端窗口连接服务端：
+客户端支持**默认纯命令模式（`cli`）**与**可交互全屏界面模式（`tui`）**两种前端，默认使用 `cli` 模式：
 
 ```bash
+# 默认纯命令模式（--mode cli）
 uv run client.py --host 127.0.0.1 --port 26104 --name alice
 uv run client.py --host 127.0.0.1 --port 26104 --name bob
 
-# 或使用已注册的脚本入口：
-uv run boardgame-client --host 127.0.0.1 --port 26104 --name alice
+# 可交互 Textual TUI 模式（支持鼠标点击 + 键盘导航）
+uv run client.py --host 127.0.0.1 --port 26104 --name alice --tui
+# 等价写法：uv run boardgame-client --host 127.0.0.1 --port 26104 --name alice --mode tui
 ```
+
+可选参数：
+- `--host` / `--port`：服务端地址与端口（默认 `127.0.0.1:26104`）
+- `--name`：玩家昵称（1–15 字符，不含空格）
+- `--mode {cli,tui}`：前端界面模式，默认 `cli`
+- `--tui`：`--mode tui` 的快捷开关
 
 ### 3. 开局流程示例
 
@@ -112,5 +120,6 @@ uv run pytest -v
   - [纯逻辑游戏引擎接口（`engine/`）](engine/README.md)
   - [纯异步服务端实现（`server/`）](server/README.md)
   - [命令行异步客户端实现（`client/`）](client/README.md)
+  - [可交互 Textual TUI 前端（`client/tui/`）](client/tui/README.md)
   - [ANSI 视图渲染与命令解析（`client/renderers/`）](client/renderers/README.md)
   - [自动化测试说明（`tests/`）](tests/README.md)
